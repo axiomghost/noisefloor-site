@@ -72,6 +72,11 @@ shoulder at lag 4, and every source from 74° to 90° reads as 58.9°. That is u
 no warning. With $\pm 5$, lag 5 counts; its ratio $5 / 4.67 = 1.07$ is clipped to 1, which
 reads as end-fire, 90°.
 
+Try it below: move the source and switch the window between $\pm 4$ and $\pm 5$. Past 74°, the
+peak sits at lag 5, and the $\pm 4$ window silently returns lag 4.
+
+<iframe src="/noisefloor-site/media/widgets/peak-lag.html" title="Interactive: where the correlation peak lands, with a bearing slider and a choice of search window" loading="lazy" style="width:100%;height:560px;border:0;"></iframe>
+
 **Remember:** rounding down answers "which whole delays can a direct path produce exactly". The
 window must answer a different question: "where can the sampled peak land". That is 4.67 rounded
 up. The rig's own code takes the same view: `engine/gcc.py` searches "baseline / c plus a

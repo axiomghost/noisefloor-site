@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>From a delay to a bearing</title>
+<!-- Embedded in "Two microphones and a delay" part 4. Plain JS and SVG, no external files.
+     Computed live from fs = 48 kHz, c = 343.2 m/s, d = 3.34 cm (the toy's constants). -->
+<style>
+:root { --bg:#faf9f6; --panel:#ffffff; --border:#e4e2dc; --text:#1f262e; --muted:#56616e;
+  --accent:#0b6f86; --red:#c23a2b; --zone:#f1e6c8; --dot:#8a8880; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg:#0c0f13; --panel:#12171d; --border:#222b34; --text:#dfe4ea; --muted:#9aa5b1;
+  --accent:#4fd1e6; --red:#ff8a73; --zone:#2e2a1c; --dot:#7d8893; } }
+:root[data-theme="dark"] { --bg:#0c0f13; --panel:#12171d; --border:#222b34; --text:#dfe4ea;
+  --muted:#9aa5b1; --accent:#4fd1e6; --red:#ff8a73; --zone:#2e2a1c; --dot:#7d8893; }
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text);
+  font: 15px/1.45 Inter, system-ui, -apple-system, "Segoe UI", sans-serif; }
+.box { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-bottom: 6px; }
+input[type=range] { flex: 1 1 180px; accent-color: var(--accent); }
+.panels { display: flex; flex-wrap: wrap; gap: 10px; }
+.panels svg { flex: 1 1 280px; }
+svg { width: 100%; height: auto; display: block; }
+svg text { fill: var(--text); font: 11px Inter, system-ui, sans-serif;
+  paint-order: stroke; stroke: var(--panel); stroke-width: 3px; stroke-linejoin: round; }
+svg .m { fill: var(--muted); }
+.reads { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 6px; margin-top: 8px; }
+.reads div { border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; }
+.reads span { display: block; font-size: 12px; color: var(--muted); }
+.reads b { font-variant-numeric: tabular-nums; }
+.cap { font-size: 12px; color: var(--muted); margin: 8px 2px 0; }
+</style>
+</head>
+<body>
+<div class="box">
+  <div class="row">
+    <label for="th">Source bearing <b id="thv">20°</b></label>
+    <input id="th" type="range" min="-90" max="90" step="1" value="20" aria-label="Source bearing in degrees">
+  </div>
+  <div class="panels">
+    <svg id="geo" viewBox="0 0 360 300" role="img" aria-label="Plan view of the two microphones and the incoming sound"></svg>
+    <svg id="fn" viewBox="0 0 360 300" role="img" aria-label="Bearing against lag"></svg>
+  </div>
+  <div class="reads">
+    <div><span>extra path d·sinθ</span><b id="r-path">–</b></div>
+    <div><span>delay τ</span><b id="r-tau">–</b></div>
+    <div><span>lag τ·fs</span><b id="r-lag">–</b></div>
+    <div><span>c·τ / d = sinθ</span><b id="r-ratio">–</b></div>
+  </div>
+</div>
+<p class="cap">Left: seen from above, laptop at the top. The wavefronts (dashed) reach one microphone
+first; the other waits for the red stretch, d·sinθ (spacing drawn far larger than 3.34 cm). Right:
+the bearing for each lag, θ = arcsin(c·τ/d). Grey dots are the whole lags a peak search can return;
+in the shaded bands the ratio is beyond ±1 and is clipped to ±90°. The blue point is the source's
+true, fractional lag.</p>
+<script>
+(function () {
+  var FS = 48000, C = 343.2, D = 0.0334, LMAX = D / C * FS, NS = "http://www.w3.org/2000/svg", deg = Math.PI / 180;
+  function el(t, a, p, txt) { var e = document.createElementNS(NS, t);
+    for (var k in a) e.setAttribute(k, a[k]); if (txt !== undefined) e.textContent = txt;
+    if (p) p.appendChild(e); return e; }
+  function v(n) { return getComputedStyle(document.documentElement).getPropertyValue(n).trim(); }
+  function clear(s) { while (s.firstChild) s.removeChild(s.firstChild); }
+  var geo = document.getElementById("geo"), fn = document.getElementById("fn");
+  var CX = 180, CY = 62, HALF = 60;
+  var m0 = { x: CX - HALF, y: CY }, m1 = { x: CX + HALF, y: CY };
+  var X0 = 44, PXS = 25, Y0 = 144, PYD = 120 / 90;
+  function px(l) { return X0 + (l + 6) * PXS; }
+  function py(t) { return Y0 - t * PYD; }
+
+  function draw() {
+    var th = Number(document.getElementById("th").value), sn = Math.sin(th * deg), cs = Math.cos(th * deg);
+    var u = { x: sn, y: cs }, w = { x: cs, y: -sn };
+    var fg = v("--text"), mu = v("--muted"), ac = v("--accent"), rd = v("--red"), zo = v("--zone"),
+        li = v("--border"), dt = v("--dot"), pn = v("--panel");
+    // ---- plan view
+    clear(geo);
+    var defs = el("defs", {}, geo);
+    var mk = el("marker", { id: "ah", viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "7", markerHeight: "7", orient: "auto-start-reverse" }, defs);
+    el("path", { d: "M0,0 L10,5 L0,10 z", fill: ac }, mk);
+    var cp = el("clipPath", { id: "below" }, defs); el("rect", { x: 0, y: 50, width: 360, height: 250 }, cp);
+    el("rect", { x: 70, y: 20, width: 220, height: 26, rx: 3, fill: "none", stroke: fg, "stroke-width": 1.2 }, geo);
+    el("text", { x: CX, y: 37, "text-anchor": "middle", "class": "m" }, geo, "laptop (screen faces you)");
+    el("line", { x1: CX, y1: CY, x2: CX, y2: 270, stroke: mu, "stroke-dasharray": "2 4" }, geo);
+    el("text", { x: CX + 5, y: 262, "class": "m" }, geo, "0° straight ahead");
+    el("text", { x: CX, y: 292, "text-anchor": "middle" }, geo, "you");
+    el("text", { x: 6, y: 292, "class": "m" }, geo, "your left");
+    el("text", { x: 354, y: 292, "text-anchor": "end", "class": "m" }, geo, "your right");
+    var early = th >= 0 ? m1 : m0, late = th >= 0 ? m0 : m1;
+    var waves = el("g", { "clip-path": "url(#below)", stroke: mu, "stroke-width": 1, "stroke-dasharray": "4 4" }, geo);
+    [0, 38, 76].forEach(function (k) {
+      var p = { x: early.x + u.x * k, y: early.y + u.y * k };
+      el("line", { x1: p.x - w.x * 220, y1: p.y - w.y * 220, x2: p.x + w.x * 220, y2: p.y + w.y * 220 }, waves);
+    });
+    if (Math.abs(th) >= 2) {
+      var AR = 44, hs = Math.sin(th * deg / 2), hc = Math.cos(th * deg / 2);
+      el("path", { d: "M" + CX + "," + (CY + AR) + " A" + AR + "," + AR + " 0 0 " + (th > 0 ? 0 : 1) + " " + (CX + AR * sn) + "," + (CY + AR * cs), fill: "none", stroke: mu, "stroke-width": 1.2 }, geo);
+      el("text", { x: CX + (AR + 12) * hs, y: CY + (AR + 12) * hc + 4, "text-anchor": "middle" }, geo, "θ");
+    }
+    var S = { x: CX + u.x * 150, y: CY + u.y * 150 };
+    el("line", { x1: S.x - u.x * 8, y1: S.y - u.y * 8, x2: CX + u.x * 22, y2: CY + u.y * 22, stroke: ac, "stroke-width": 1.6, "marker-end": "url(#ah)" }, geo);
+    el("circle", { cx: S.x, cy: S.y, r: 6, fill: ac }, geo);
+    el("text", { x: S.x, y: S.y + (S.y > 200 ? 18 : -10), "text-anchor": "middle" }, geo, "source");
+    var ext = 2 * HALF * Math.abs(sn);
+    if (ext >= 1) {
+      el("line", { x1: late.x, y1: late.y, x2: late.x + u.x * ext, y2: late.y + u.y * ext, stroke: rd, "stroke-width": 4, "stroke-linecap": "round" }, geo);
+      var mid = { x: late.x + u.x * ext / 2, y: late.y + u.y * ext / 2 };
+      el("text", { x: mid.x + (th >= 0 ? -1 : 1) * 30 * cs, y: mid.y + 14 + 10 * Math.abs(sn), "text-anchor": "middle", "font-weight": "600", style: "fill:" + rd }, geo, "d·sinθ");
+    }
+    el("circle", { cx: m0.x, cy: m0.y, r: 5.5, fill: fg }, geo);
+    el("circle", { cx: m1.x, cy: m1.y, r: 5.5, fill: fg }, geo);
+    el("text", { x: m0.x - 10, y: CY + 4, "text-anchor": "end" }, geo, "mic 0");
+    el("text", { x: m1.x + 10, y: CY + 4 }, geo, "mic 1");
+    el("text", { x: CX, y: CY - 5, "text-anchor": "middle", "class": "m" }, geo, "← d →");
+    // ---- bearing against lag
+    clear(fn);
+    el("rect", { x: px(LMAX), y: py(90), width: px(6) - px(LMAX), height: py(-90) - py(90), fill: zo }, fn);
+    el("rect", { x: px(-6), y: py(90), width: px(-LMAX) - px(-6), height: py(-90) - py(90), fill: zo }, fn);
+    for (var l = -6; l <= 6; l++) {
+      el("line", { x1: px(l), y1: py(90), x2: px(l), y2: py(-90), stroke: li, "stroke-width": 0.6 }, fn);
+      el("text", { x: px(l), y: py(-90) + 17, "text-anchor": "middle", "class": "m" }, fn, String(l));
+    }
+    [-90, -60, -30, 0, 30, 60, 90].forEach(function (t) {
+      el("line", { x1: px(-6), y1: py(t), x2: px(6), y2: py(t), stroke: li, "stroke-width": 0.6 }, fn);
+      el("text", { x: X0 - 5, y: py(t) + 4, "text-anchor": "end", "class": "m" }, fn, String(t));
+    });
+    el("text", { x: (px(-6) + px(6)) / 2, y: 296, "text-anchor": "middle" }, fn, "lag (samples)");
+    el("text", { x: 11, y: Y0, "text-anchor": "middle", transform: "rotate(-90 11 " + Y0 + ")" }, fn, "bearing (deg)");
+    el("text", { x: px(5.33), y: Y0, "text-anchor": "middle", transform: "rotate(-90 " + px(5.33) + " " + Y0 + ")", "class": "m" }, fn, "clipped to +90");
+    el("text", { x: px(-5.33), y: Y0, "text-anchor": "middle", transform: "rotate(-90 " + px(-5.33) + " " + Y0 + ")", "class": "m" }, fn, "clipped to −90");
+    var pts = [];
+    for (var s = -LMAX; s <= LMAX + 1e-9; s += LMAX / 200) {
+      pts.push(px(s).toFixed(1) + "," + py(Math.asin(Math.max(-1, Math.min(1, s / LMAX))) / deg).toFixed(1));
+    }
+    el("polyline", { points: pts.join(" "), fill: "none", stroke: fg, "stroke-width": 2 }, fn);
+    el("line", { x1: px(LMAX), y1: py(90), x2: px(6), y2: py(90), stroke: fg, "stroke-width": 2, "stroke-dasharray": "5 3" }, fn);
+    el("line", { x1: px(-6), y1: py(-90), x2: px(-LMAX), y2: py(-90), stroke: fg, "stroke-width": 2, "stroke-dasharray": "5 3" }, fn);
+    for (var k = -6; k <= 6; k++) {
+      var inside = Math.abs(k) <= LMAX;
+      el("circle", { cx: px(k), cy: py(Math.asin(Math.max(-1, Math.min(1, k / LMAX))) / deg), r: 3.6,
+        fill: inside ? dt : pn, stroke: dt, "stroke-width": 1.4 }, fn);
+    }
+    var lag = sn * LMAX;
+    el("line", { x1: px(lag), x2: px(lag), y1: py(th), y2: py(-90), stroke: ac, "stroke-dasharray": "3 3" }, fn);
+    el("line", { x1: px(-6), x2: px(lag), y1: py(th), y2: py(th), stroke: ac, "stroke-dasharray": "3 3" }, fn);
+    el("circle", { cx: px(lag), cy: py(th), r: 6, fill: ac }, fn);
+    // ---- readouts
+    document.getElementById("thv").textContent = Math.abs(th) + "°" + (th > 0 ? " right" : th < 0 ? " left" : "");
+    document.getElementById("r-path").textContent = (Math.abs(D * sn) * 1000).toFixed(2) + " mm";
+    document.getElementById("r-tau").textContent = (D * sn / C * 1e6).toFixed(2) + " µs";
+    document.getElementById("r-lag").textContent = lag.toFixed(2) + " samples";
+    document.getElementById("r-ratio").textContent = sn.toFixed(3);
+    fit();
+  }
+  function theme() {
+    var t = null;
+    try { t = parent.document.documentElement.dataset.theme; } catch (e) {}
+    if (t === "light" || t === "dark") document.documentElement.dataset.theme = t;
+    else delete document.documentElement.dataset.theme;
+    draw();
+  }
+  function fit() {
+    try { if (window.frameElement) window.frameElement.style.height = document.documentElement.scrollHeight + "px"; } catch (e) {}
+  }
+  document.getElementById("th").addEventListener("input", draw);
+  try { new MutationObserver(theme).observe(parent.document.documentElement, { attributes: true, attributeFilter: ["data-theme"] }); } catch (e) {}
+  if (window.matchMedia) { var mq = matchMedia("(prefers-color-scheme: dark)");
+    if (mq.addEventListener) mq.addEventListener("change", theme); }
+  window.addEventListener("resize", fit);
+  theme();
+})();
+</script>
+</body>
+</html>
