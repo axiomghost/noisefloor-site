@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Delay estimator designer</title>
+<!-- Two-microphone delay estimator: learning and design tool. Plain JS and SVG, no external
+     files. Model, computed live: a source of bandwidth B (low-pass noise, or a tone), true
+     fractional delay d*sin(theta)/c applied by windowed-sinc interpolation, independent white
+     Gaussian noise per microphone at the chosen SNR, plain time-domain correlation, the peak
+     searched inside +-ceil(d/c*fs) lags, optional parabolic sub-sample refinement.
+     c = 343.2 m/s (20 C). Every number it shows is [illustrative]: a simulation, not a
+     measurement. Written by Claude, 2026-11-28. -->
+<style>
+:root { --bg:#faf9f6; --panel:#ffffff; --line:#e4e2dc; --fg:#1f262e; --muted:#56616e;
+  --accent:#0b6f86; --red:#c23a2b; --zone:#f1e6c8; --dot:#8a8880; --true:#7a4fb5; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg:#0c0f13; --panel:#12171d; --line:#222b34; --fg:#dfe4ea; --muted:#9aa5b1;
+  --accent:#4fd1e6; --red:#ff8a73; --zone:#2e2a1c; --dot:#7d8893; --true:#c3a3ff; } }
+:root[data-theme="dark"] { --bg:#0c0f13; --panel:#12171d; --line:#222b34; --fg:#dfe4ea;
+  --muted:#9aa5b1; --accent:#4fd1e6; --red:#ff8a73; --zone:#2e2a1c; --dot:#7d8893; --true:#c3a3ff; }
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--fg);
+  font: 15px/1.45 Inter, system-ui, -apple-system, "Segoe UI", sans-serif; }
+.box { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
+h3 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted);
+  margin: 12px 0 4px; font-weight: 600; }
+h3:first-child { margin-top: 0; }
+svg { width: 100%; height: auto; display: block; }
+svg text { fill: var(--fg); font: 11px Inter, system-ui, sans-serif;
+  paint-order: stroke; stroke: var(--panel); stroke-width: 3px; stroke-linejoin: round; }
+svg .m { fill: var(--muted); }
+.ctrl { display: grid; grid-template-columns: 150px 1fr 92px; align-items: center; gap: 4px 10px; margin: 4px 0; }
+.ctrl input[type=range] { width: 100%; accent-color: var(--accent); }
+.ctrl output { font-variant-numeric: tabular-nums; text-align: right; }
+.row { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin: 4px 0; }
+select, button { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line);
+  border-radius: 6px; padding: 3px 8px; }
+button { cursor: pointer; }
+input[type=checkbox] { accent-color: var(--accent); }
+.reads { display: grid; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); gap: 6px; }
+.reads div { border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; }
+.reads b { display: block; font-variant-numeric: tabular-nums; }
+.reads span { font-size: 12px; color: var(--muted); }
+.reads .bad b { color: var(--red); }
+.cap { font-size: 12px; color: var(--muted); margin: 8px 2px 0; }
+@media (max-width: 480px) { .ctrl { grid-template-columns: 1fr 84px; } .ctrl label { grid-column: 1 / -1; } }
+</style>
+</head>
+<body>
+<div class="box">
+  <h3>Array and sampling</h3>
+  <div class="row">
+    <label for="fs">Sample rate</label>
+    <select id="fs">
+      <option value="16000">16 kHz</option><option value="44100">44.1 kHz</option>
+      <option value="48000" selected>48 kHz</option><option value="96000">96 kHz</option>
+      <option value="192000">192 kHz</option>
+    </select>
+  </div>
+  <div class="ctrl"><label for="d">Mic spacing d</label><input id="d" type="range" min="1" max="30" step="0.02" value="3.34"><output id="dv"></output></div>
+  <div class="ctrl"><label for="th">Source bearing &theta;</label><input id="th" type="range" min="-90" max="90" step="1" value="40"><output id="thv"></output></div>
+
+  <h3>Source and noise</h3>
+  <div class="row">
+    <label for="src">Source</label>
+    <select id="src"><option value="noise">noise, band 0 to B</option><option value="tone">tone at frequency f</option></select>
+    <label><input id="ref" type="checkbox"> sub-sample refinement (parabola)</label>
+    <button id="reseed" type="button">New noise</button>
+  </div>
+  <div class="ctrl"><label for="bw" id="bwl">Source bandwidth B</label><input id="bw" type="range" min="2" max="4.4" step="0.01" value="4.4"><output id="bwv"></output></div>
+  <div class="ctrl"><label for="snr">SNR per mic</label><input id="snr" type="range" min="-30" max="30" step="1" value="20"><output id="snrv"></output></div>
+  <div class="ctrl"><label for="T">Integration time T</label><input id="T" type="range" min="0" max="15" step="1" value="7"><output id="Tv"></output></div>
+
+  <svg id="plot" viewBox="0 0 640 250" role="img" aria-label="Correlation against lag: the delay window shaded, the true delay as a dashed line, the picked lag highlighted"></svg>
+
+  <h3>Design numbers</h3>
+  <div class="reads">
+    <div><b id="oWin"></b><span>delay window &plusmn;d/c</span></div>
+    <div><b id="oTrue"></b><span>true delay</span></div>
+    <div><b id="oStep"></b><span>bearing step per sample, broadside</span></div>
+    <div><b id="oN"></b><span>samples N = T&middot;fs</span></div>
+    <div><b id="oGain"></b><span>gain 10&middot;log&#8321;&#8320;(2BT)</span></div>
+    <div><b id="oPred"></b><span>peak / spread, formula</span></div>
+  </div>
+  <h3>This run</h3>
+  <div class="reads">
+    <div id="cLag"><b id="oLag"></b><span>picked lag</span></div>
+    <div><b id="oBear"></b><span>bearing read</span></div>
+    <div id="cErr"><b id="oErr"></b><span>bearing error</span></div>
+  </div>
+  <h3>Over many runs</h3>
+  <div class="reads">
+    <div id="cOut"><b id="oOut"></b><span>outliers (picked lag off by &gt;1)</span></div>
+    <div><b id="oRms"></b><span>RMS bearing error, outliers excluded</span></div>
+    <div><b id="oRatio"></b><span>peak / spread, measured</span></div>
+    <div><b id="oTr"></b><span>runs simulated</span></div>
+  </div>
+  <p class="cap">c = 343.2 m/s. Window shaded; dashed line = true delay; dotted lines = &plusmn; the
+  spread the formula predicts (white source only). Noise is white over the full band at each mic,
+  independent between mics. Simulation, [illustrative].</p>
+</div>
+<script>
+(function () {
+  "use strict";
+  const C = 343.2, L = 65, M = (L - 1) / 2, BUDGET = 4e7;
+  const TMS = [1, 2, 3, 5, 7, 10, 15, 20, 30, 50, 70, 100, 150, 200, 300, 500];   // integration times, ms
+  let seed = 11, mcTimer = null;
+  const $ = id => document.getElementById(id);
+
+  function rng(a) { let spare = null;
+    const u = () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a);
+      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+    return { u, g() { if (spare !== null) { const s = spare; spare = null; return s; }
+      let r = 0; while (r === 0) r = u(); const m = Math.sqrt(-2 * Math.log(r)), p = 2 * Math.PI * u();
+      spare = m * Math.sin(p); return m * Math.cos(p); } };
+  }
+  const sinc = x => x === 0 ? 1 : Math.sin(Math.PI * x) / (Math.PI * x);
+  function blackman(u) { if (u < 0 || u > L - 1) return 0;
+    return 0.42 - 0.5 * Math.cos(2 * Math.PI * u / (L - 1)) + 0.08 * Math.cos(4 * Math.PI * u / (L - 1)); }
+  // low-pass FIR with cut-off fc (cycles/sample), delayed by a fractional shift s (|s| < 1)
+  function fir(fc, s) { const h = new Float64Array(L);
+    for (let k = 0; k < L; k++) h[k] = 2 * fc * sinc(2 * fc * (k - M - s)) * blackman(k - s); return h; }
+
+  function params() {
+    const fs = +$("fs").value, d = +$("d").value / 100, th = +$("th").value;
+    const snrDb = +$("snr").value, T = TMS[+$("T").value] / 1000;
+    const kind = $("src").value, fmax = fs / 2;
+    const atMax = +$("bw").value >= Math.log10(fmax) - 0.005;
+    const B = atMax ? fmax : Math.min(Math.pow(10, +$("bw").value), fmax);
+    const N = Math.max(8, Math.round(T * fs));
+    const D = d * Math.sin(th * Math.PI / 180) / C * fs;          // true delay, samples
+    const W = Math.ceil(d / C * fs);                               // delay window, samples
+    const R = Math.min(W + 3, N - 1);
+    return { fs, d, th, snrDb, T, kind, B, N, D, W, R, sn: Math.pow(10, -snrDb / 20), refine: $("ref").checked };
+  }
+
+  // one simulated burst: returns correlation at lags -R..R, c[lag] = sum ch0[i+lag]*ch1[i]
+  function trial(p, r) {
+    const { N, D, R, sn, kind, fs, B } = p;
+    const ch0 = new Float64Array(N), ch1 = new Float64Array(N);
+    if (kind === "tone") {
+      const w = 2 * Math.PI * B / fs, ph = 2 * Math.PI * r.u();
+      for (let i = 0; i < N; i++) { ch1[i] = Math.SQRT2 * Math.sin(w * i + ph); ch0[i] = Math.SQRT2 * Math.sin(w * (i - D) + ph); }
+    } else {
+      const fc = Math.min(B / fs, 0.5), Di = Math.floor(D), Df = D - Di;
+      const h1 = fir(fc, 0), h0 = fir(fc, Df);
+      let e = 0; for (let k = 0; k < L; k++) e += h1[k] * h1[k]; const g = 1 / Math.sqrt(e);
+      const off = Math.abs(Di) + 1, len = N + L - 1 + 2 * off, w = new Float64Array(len);
+      for (let i = 0; i < len; i++) w[i] = r.g();
+      for (let i = 0; i < N; i++) { let a = 0, b = 0; const j1 = off + i + L - 1, j0 = j1 - Di;
+        for (let k = 0; k < L; k++) { a += h1[k] * w[j1 - k]; b += h0[k] * w[j0 - k]; }
+        ch1[i] = a * g; ch0[i] = b * g; }
+    }
+    for (let i = 0; i < N; i++) { ch0[i] += sn * r.g(); ch1[i] += sn * r.g(); }
+    const c = new Float64Array(2 * R + 1);
+    for (let lag = -R; lag <= R; lag++) { let s = 0; const i0 = Math.max(0, -lag), i1 = Math.min(N, N - lag);
+      for (let i = i0; i < i1; i++) s += ch0[i + lag] * ch1[i]; c[lag + R] = s; }
+    return c;
+  }
+  function pick(c, p) { const { W, R } = p; let best = -Infinity, at = 0;
+    for (let lag = -Math.min(W, R); lag <= Math.min(W, R); lag++) if (c[lag + R] > best) { best = c[lag + R]; at = lag; }
+    let est = at;
+    if (p.refine && Math.abs(at) < R) { const a = c[at - 1 + R], b = c[at + R], e = c[at + 1 + R], den = a - 2 * b + e;
+      if (den < 0) est = at + 0.5 * (a - e) / den; }
+    return { at, est };
+  }
+  function bearing(lagEst, p) { const s = Math.max(-1, Math.min(1, lagEst / p.fs * C / p.d)); return Math.asin(s) * 180 / Math.PI; }
+  const f1 = v => v.toFixed(1), f2 = v => v.toFixed(2);
+  function fmtN(v) { const a = Math.abs(v); return a >= 1000 ? v.toFixed(0) : a >= 10 ? v.toFixed(1) : v.toFixed(2); }
+
+  function labels(p) {
+    const fmaxLog = Math.log10(p.fs / 2); $("bw").max = fmaxLog.toFixed(3);
+    if (+$("bw").value > fmaxLog) $("bw").value = fmaxLog;
+    $("bwl").textContent = p.kind === "tone" ? "Tone frequency f" : "Source bandwidth B";
+    $("bwv").textContent = (p.B >= 1000 ? f1(p.B / 1000) + " kHz" : p.B.toFixed(0) + " Hz");
+    $("dv").textContent = f2(p.d * 100) + " cm"; $("thv").textContent = p.th + "°";
+    $("snrv").textContent = p.snrDb + " dB";
+    $("Tv").textContent = (p.T * 1000 >= 10 ? (p.T * 1000).toFixed(0) : (p.T * 1000).toFixed(1)) + " ms";
+  }
+
+  function draw() {
+    const p = params(); labels(p);
+    const c = trial(p, rng(seed));
+    const { at, est } = pick(c, p);
+    const snr = 1 / (p.sn * p.sn), white = p.kind === "noise" && p.B >= p.fs / 2;
+    const tw = p.kind === "tone" ? null : 2 * p.B * p.T;
+    $("oWin").textContent = "±" + p.W + " samples (" + f1(p.d / C * 1e6) + " µs)";
+    $("oTrue").textContent = f2(p.D) + " samples (" + f1(p.D / p.fs * 1e6) + " µs)";
+    $("oStep").textContent = (C / (p.fs * p.d) >= 1 ? "> 90" : f2(Math.asin(C / (p.fs * p.d)) * 180 / Math.PI)) + "°";
+    $("oN").textContent = p.N;
+    $("oGain").textContent = tw === null ? "n/a (tone)" : f1(10 * Math.log10(tw)) + " dB";
+    $("oPred").textContent = white ? fmtN(Math.sqrt(p.N) * snr / (1 + snr)) : "white source only";
+    const thEst = bearing(est, p), err = thEst - p.th, outlier = Math.abs(at - p.D) > 1;
+    $("oLag").textContent = (p.refine ? f2(est) : at) + " samples";
+    $("oBear").textContent = f2(thEst) + "°"; $("oErr").textContent = (err >= 0 ? "+" : "") + f2(err) + "°";
+    $("cLag").className = outlier ? "bad" : ""; $("cErr").className = outlier ? "bad" : "";
+    plot(c, p, at, est, white ? Math.sqrt(p.N) * (1 + p.sn * p.sn) : null);
+    clearTimeout(mcTimer); for (const id of ["oOut", "oRms", "oTr", "oRatio"]) $(id).textContent = "…";
+    mcTimer = setTimeout(() => monteCarlo(p), 200);
+  }
+
+  function monteCarlo(p) {
+    const cost = p.N * ((p.kind === "noise" ? 2 * L : 4) + 2 * p.R + 1);
+    const runs = Math.max(10, Math.min(300, Math.floor(BUDGET / cost)));
+    const r = rng(seed * 7919 + 1); let outl = 0, se = 0, ok = 0, pk = 0, n = 0, s1 = 0, s2 = 0;
+    const k0 = Math.round(p.D) + p.R;
+    for (let t = 0; t < runs; t++) { const c = trial(p, r), q = pick(c, p);
+      pk += c[k0];
+      for (let lag = -p.R; lag <= p.R; lag++) if (Math.abs(lag - p.D) >= 3) { const v = c[lag + p.R]; n++; s1 += v; s2 += v * v; }
+      if (Math.abs(q.at - p.D) > 1) outl++; else { const e = bearing(q.est, p) - p.th; se += e * e; ok++; } }
+    $("oOut").textContent = f1(100 * outl / runs) + "%"; $("cOut").className = outl > 0 ? "bad" : "";
+    $("oRms").textContent = ok ? f2(Math.sqrt(se / ok)) + "°" : "n/a"; $("oTr").textContent = runs;
+    const sd = n > 1 ? Math.sqrt(Math.max(0, s2 / n - (s1 / n) ** 2)) : NaN;
+    $("oRatio").textContent = p.kind === "noise" && isFinite(sd) && sd > 0 ? fmtN(pk / runs / sd) : "n/a";
+  }
+
+  function plot(c, p, at, est, spread) {
+    const Wd = 640, H = 250, Lm = 52, Rm = 12, T = 12, B = 34, R = p.R;
+    let lo = 0, hi = 0; for (const v of c) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+    if (spread) { lo = Math.min(lo, -spread); hi = Math.max(hi, spread); }
+    const pad = (hi - lo) * 0.08 || 1; lo -= pad; hi += pad;
+    const X = l => Lm + (l + R + 0.5) / (2 * R + 1) * (Wd - Lm - Rm), Y = v => T + (hi - v) / (hi - lo) * (H - T - B);
+    const Wn = Math.min(p.W, R);
+    let s = `<rect x="${X(-Wn - 0.5)}" y="${T}" width="${X(Wn + 0.5) - X(-Wn - 0.5)}" height="${H - T - B}" fill="var(--zone)"/>`;
+    s += `<line x1="${Lm}" x2="${Wd - Rm}" y1="${Y(0)}" y2="${Y(0)}" stroke="var(--line)"/>`;
+    if (spread) for (const v of [spread, -spread]) s += `<line x1="${Lm}" x2="${Wd - Rm}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--muted)" stroke-dasharray="2 3"/>`;
+    s += `<line x1="${X(p.D)}" x2="${X(p.D)}" y1="${T}" y2="${H - B}" stroke="var(--true)" stroke-dasharray="5 4"/>`;
+    const thin = 2 * R + 1 > 120, rad = thin ? 1.5 : 3;
+    const bad = Math.abs(at - p.D) > 1;
+    for (let l = -R; l <= R; l++) { const v = c[l + R], col = l === at ? (bad ? "var(--red)" : "var(--accent)") : "var(--dot)";
+      s += `<line x1="${X(l)}" x2="${X(l)}" y1="${Y(0)}" y2="${Y(v)}" stroke="${col}" stroke-width="${thin ? 1 : 2}"/>`;
+      s += `<circle cx="${X(l)}" cy="${Y(v)}" r="${l === at ? 3.5 : rad}" fill="${col}"/>`; }
+    if (p.refine && est !== at) s += `<path d="M${X(est)},${T + 2} l-5,-8 h10 z" fill="var(--accent)"/>`;
+    const steps = [1, 2, 5, 10, 20, 50, 100, 200]; const st = steps.find(v => (2 * R) / v <= 10) || 500;
+    for (let l = -Math.floor(R / st) * st; l <= R; l += st) s += `<text x="${X(l)}" y="${H - 18}" text-anchor="middle" class="m">${l}</text>`;
+    s += `<text x="${(Lm + Wd - Rm) / 2}" y="${H - 3}" text-anchor="middle" class="m">lag, samples</text>`;
+    s += `<text x="${Lm - 6}" y="${Y(hi - pad) + 4}" text-anchor="end" class="m">${fmtN(hi - pad)}</text>`;
+    s += `<text x="${Lm - 6}" y="${Y(0) + 4}" text-anchor="end" class="m">0</text>`;
+    s += `<text x="${X(p.D) + 4}" y="${T + 22}" class="m">true ${f2(p.D)}</text>`;
+    $("plot").innerHTML = s;
+  }
+
+  for (const id of ["fs", "d", "th", "src", "bw", "snr", "T", "ref"]) $(id).addEventListener("input", draw);
+  $("src").addEventListener("change", () => { if ($("src").value === "tone") $("bw").value = 4; else $("bw").value = $("bw").max; draw(); });
+  $("fs").addEventListener("change", () => { if ($("src").value === "noise") $("bw").value = Math.log10(+$("fs").value / 2); draw(); });
+  $("reseed").addEventListener("click", () => { seed = (seed * 48271) % 2147483647; draw(); });
+  // follow the embedding page's light/dark choice (same origin), else the system's
+  function theme() { let t = null;
+    try { t = parent.document.documentElement.dataset.theme; } catch (e) {}
+    if (t === "light" || t === "dark") document.documentElement.dataset.theme = t;
+    else delete document.documentElement.dataset.theme; }
+  theme();
+  try { new MutationObserver(theme).observe(parent.document.documentElement, { attributes: true, attributeFilter: ["data-theme"] }); } catch (e) {}
+  draw();
+})();
+</script>
+</body>
+</html>
