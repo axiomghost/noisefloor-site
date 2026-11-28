@@ -162,7 +162,7 @@ true, fractional lag.</p>
     draw();
   }
   function fit() {
-    try { if (window.frameElement) window.frameElement.style.height = document.documentElement.scrollHeight + "px"; } catch (e) {}
+    try { if (window.frameElement) window.frameElement.style.height = Math.ceil(document.body.getBoundingClientRect().height) + 2 + "px"; } catch (e) {}
   }
   document.getElementById("th").addEventListener("input", draw);
   try { new MutationObserver(theme).observe(parent.document.documentElement, { attributes: true, attributeFilter: ["data-theme"] }); } catch (e) {}

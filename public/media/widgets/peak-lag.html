@@ -79,7 +79,7 @@ little from the table [illustrative].</p>
     draw();
   }
   function fit() {
-    try { if (window.frameElement) window.frameElement.style.height = document.documentElement.scrollHeight + "px"; } catch (e) {}
+    try { if (window.frameElement) window.frameElement.style.height = Math.ceil(document.body.getBoundingClientRect().height) + 2 + "px"; } catch (e) {}
   }
 
   var X0 = 36, X1 = 352, Y0 = 196, YT = 14, CMAX = 1000;
