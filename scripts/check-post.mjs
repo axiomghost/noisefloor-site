@@ -114,6 +114,24 @@ for (const url of [...urlsInBody, ...urlsInFm]) {
   if (!fs.existsSync(file)) errors.push(`site path ${url} does not exist under public/`);
 }
 
+// Embedded widgets: raw HTML is not rewritten, so an <iframe> carries the base path itself.
+// It must point into /noisefloor-site/media/widgets/, the file must exist, and it needs a title.
+for (const m of body.matchAll(/<iframe\b[^>]*>/g)) {
+  const tag = m[0];
+  const src = tag.match(/\bsrc="([^"]+)"/)?.[1];
+  if (!src) {
+    errors.push("an <iframe> has no src");
+    continue;
+  }
+  if (!src.startsWith("/noisefloor-site/media/widgets/")) {
+    errors.push(`iframe src "${src}": widgets live in /noisefloor-site/media/widgets/ (with the base path)`);
+    continue;
+  }
+  const file = path.join(publicDir, src.slice("/noisefloor-site".length).split(/[?#]/)[0]);
+  if (!fs.existsSync(file)) errors.push(`iframe src ${src} does not exist under public/`);
+  if (!/\btitle="[^"]+"/.test(tag)) errors.push(`iframe ${src} has no title (screen readers need one)`);
+}
+
 // Privacy patterns: never auto-fixed, always shown.
 const privacy = [
   ["email address", /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/],
