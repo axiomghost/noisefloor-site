@@ -59,7 +59,7 @@ A worked number, for lag 1 with $d = 3.34$ cm at 48 kHz:
 Try it below: move the source and watch the extra path, the delay and the lag change together.
 The right panel is what `lag_to_bearing` computes.
 
-<iframe src="/noisefloor-site/media/widgets/bearing-from-lag.html" title="Interactive: from a delay to a bearing, with a bearing slider, the plan view and the bearing-against-lag curve" loading="lazy" style="width:100%;height:880px;border:0;"></iframe>
+<iframe src="/noisefloor-site/media/widgets/bearing-from-lag.html?v=2" title="Interactive: from a delay to a bearing, with a bearing slider, the plan view and the bearing-against-lag curve" loading="lazy" style="width:100%;height:880px;border:0;"></iframe>
 
 The same link seen from the other side: a source at 20° has an extra path of 11.42 mm and a
 delay of 33.29 µs. Divide one by the other and the result is 343 m/s, the speed of sound. They

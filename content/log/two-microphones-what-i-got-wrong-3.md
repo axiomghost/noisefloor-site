@@ -75,7 +75,7 @@ reads as end-fire, 90°.
 Try it below: move the source and switch the window between $\pm 4$ and $\pm 5$. Past 74°, the
 peak sits at lag 5, and the $\pm 4$ window silently returns lag 4.
 
-<iframe src="/noisefloor-site/media/widgets/peak-lag.html" title="Interactive: where the correlation peak lands, with a bearing slider and a choice of search window" loading="lazy" style="width:100%;height:560px;border:0;"></iframe>
+<iframe src="/noisefloor-site/media/widgets/peak-lag.html?v=2" title="Interactive: where the correlation peak lands, with a bearing slider and a choice of search window" loading="lazy" style="width:100%;height:560px;border:0;"></iframe>
 
 **Remember:** rounding down answers "which whole delays can a direct path produce exactly". The
 window must answer a different question: "where can the sampled peak land". That is 4.67 rounded
